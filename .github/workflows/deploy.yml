@@ -195,6 +195,13 @@ jobs:
           if npx grunt --version &> /dev/null 2>&1; then
             npx grunt build
             echo "grunt=true" >> $GITHUB_OUTPUT
+          elif [ -f Gruntfile.js ]; then
+            # A Gruntfile means the plugin builds with Grunt. Falling back to the plain
+            # copy below would leave out vendor/ and anything else Grunt adds: that
+            # shipped wpum-username-length 2.0.5 and 2.0.6 without vendor/.
+            echo "::error::Gruntfile.js exists but Grunt won't run. Fix the Node dependencies, or switch release.json to \"build\": \"distignore\"."
+            npx grunt --version || true
+            exit 1
           else
             echo "No Grunt build — shipping source directly"
           fi
@@ -310,6 +317,18 @@ jobs:
           ZIP="${{ steps.package.outputs.zip }}${{ steps.package_dist.outputs.zip }}"
           test -d "$BUILD_DIR" || { echo "::error::Build directory not found — does package.json version match the tag?"; exit 1; }
           test -f "$ZIP" || { echo "::error::Release zip not found"; exit 1; }
+
+          # A plugin with Composer dependencies must ship their autoloader: vendor/, or
+          # vendor-dist/ for plugins that scope their dependencies. Without it the
+          # plugin stops loading on every site.
+          COMPOSER_JSON="$PLUGIN_DIR/composer.json"
+          if [ -f "$COMPOSER_JSON" ]; then
+            DEPS=$(jq '[.require // {} | keys[] | select(. != "php" and (startswith("ext-") | not))] | length' "$COMPOSER_JSON")
+            if [ "$DEPS" -gt 0 ] && [ ! -f "$BUILD_DIR/vendor/autoload.php" ] && [ ! -f "$BUILD_DIR/vendor-dist/autoload.php" ]; then
+              echo "::error::composer.json requires $DEPS package(s), but the build has no vendor/autoload.php or vendor-dist/autoload.php"
+              exit 1
+            fi
+          fi
           echo "build_dir=$BUILD_DIR" >> $GITHUB_OUTPUT
           echo "zip=$ZIP" >> $GITHUB_OUTPUT
           echo "Build OK — $ZIP"
